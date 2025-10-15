@@ -1,8 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Explicitly disable Babel and use SWC for Next.js compilation
-  swcMinify: true,
+  // SWC minification is now the default in Next.js
   compiler: {
     // Ensure SWC is used for the app
   },
