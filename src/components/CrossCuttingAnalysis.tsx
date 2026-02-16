@@ -5,6 +5,7 @@ import MetricCard from './MetricCard';
 import CFRTitlesList from './CFRTitlesList';
 import Tooltip from './Tooltip';
 import LoadingSpinner from './LoadingSpinner/LoadingSpinner';
+import CrossCuttingRadarChart from './CrossCuttingRadarChart';
 import {
   SharedTitlesTooltipContent,
   PartnerAgenciesTooltipContent,
@@ -143,6 +144,14 @@ export default function CrossCuttingAnalysis({
               <p className="text-sm text-muted-foreground">
                 {data.summary.highImpactShared} high-impact shared titles
               </p>
+              <CrossCuttingRadarChart
+                totalCfrTitles={data.summary.totalCfrTitles}
+                sharedTitles={data.summary.sharedTitles}
+                exclusiveTitles={data.summary.exclusiveTitles}
+                highImpactShared={data.summary.highImpactShared}
+                sharedWithAgencies={data.summary.sharedWithAgencies}
+                crossCuttingTitles={data.crossCuttingTitles}
+              />
             </>
           ) : (
             <div className="text-center py-4">
