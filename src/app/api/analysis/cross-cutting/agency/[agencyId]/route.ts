@@ -22,12 +22,6 @@ export async function GET(
       );
     }
 
-    // Get all titles for the selected agency
-    const agencyTitles = await prisma.title.findMany({
-      where: { agencyId: agencyId },
-      select: { code: true, name: true }
-    });
-
     // Get all titles across all agencies to find cross-cutting analysis
     const allTitles = await prisma.title.findMany({
       include: {
