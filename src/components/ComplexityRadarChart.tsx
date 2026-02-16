@@ -102,10 +102,10 @@ export default function ComplexityRadarChart({
             <Radar
               name="Weighted Contribution"
               dataKey="value"
-              stroke="hsl(var(--chart-1))"
-              fill="hsl(var(--chart-1))"
+              stroke="hsl(var(--chart-3))"
+              fill="hsl(var(--chart-3))"
               fillOpacity={0.6}
-              dot={{ r: 4, fillOpacity: 1, fill: 'hsl(var(--chart-1))' }}
+              dot={{ r: 4, fillOpacity: 1, fill: 'hsl(var(--chart-3))' }}
             />
           </RadarChart>
         </ResponsiveContainer>
