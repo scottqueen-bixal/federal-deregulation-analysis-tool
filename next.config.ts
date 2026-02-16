@@ -5,10 +5,7 @@ const nextConfig: NextConfig = {
   compiler: {
     // Ensure SWC is used for the app
   },
-  experimental: {
-    // Force SWC compilation
-    forceSwcTransforms: true,
-  },
+  turbopack: {},
   // Keep Babel only for Jest testing
   webpack: (config, { isServer }) => {
     // Ensure SWC is used instead of Babel for Next.js
