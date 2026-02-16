@@ -147,7 +147,6 @@ export default function CrossCuttingAnalysis({
               <CrossCuttingRadarChart
                 totalCfrTitles={data.summary.totalCfrTitles}
                 sharedTitles={data.summary.sharedTitles}
-                exclusiveTitles={data.summary.exclusiveTitles}
                 highImpactShared={data.summary.highImpactShared}
                 sharedWithAgencies={data.summary.sharedWithAgencies}
                 crossCuttingTitles={data.crossCuttingTitles}

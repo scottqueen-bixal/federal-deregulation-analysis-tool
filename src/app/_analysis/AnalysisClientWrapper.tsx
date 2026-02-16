@@ -252,10 +252,15 @@ export default function AnalysisClientWrapper({
     // Factor 2: Agency breadth (more agencies = higher complexity) - slightly reduced multiplier
     const agencyBreadthScore = Math.min(summary.sharedWithAgencies * 1.5, 10); // Cap at 10
 
-    // Factor 3: Regulatory density (percentage of shared titles) normalized to 0-10
-    const densityScore = summary.totalCfrTitles > 0
+    // Factor 3: Regulatory density (consider both shared and exclusive titles)
+    const sharedDensity = summary.totalCfrTitles > 0
       ? +((summary.sharedTitles / summary.totalCfrTitles) * 10).toFixed(1)
       : 0;
+    const exclusiveDensity = summary.totalCfrTitles > 0
+      ? +((summary.exclusiveTitles / summary.totalCfrTitles) * 10).toFixed(1)
+      : 0;
+    // Combine shared and exclusive densities (equal weighting) into a single density score 0-10
+    const densityScore = +( (sharedDensity + exclusiveDensity) / 2 ).toFixed(1);
 
     // Factor 4: High-impact concentration (normalized bonus 0-10)
     const highImpactBonus = crossCuttingTitles.length > 0
@@ -538,31 +543,74 @@ export default function AnalysisClientWrapper({
           // Normalize aggregated raw weights into percentages for display
           // Normalize aggregated weights against aggregated maxima
           try {
-            const maxAggRes = await fetch('/api/analysis/complexity_score/max-aggregated?bustCache=true');
+            const maxAggRes = await fetch('/api/analysis/complexity_score/max-cached?bustCache=true');
+            const aggRawVolume = aggregatedResult.volumeWeight as number || 0;
+            const aggRawCross = aggregatedResult.crossReferenceWeight as number || 0;
+            const aggRawTech = aggregatedResult.technicalWeight as number || 0;
+            const aggRawAvg = aggregatedResult.avgSectionLengthWeight as number || 0;
+            const aggWeightSum = aggRawVolume + aggRawCross + aggRawTech + aggRawAvg;
+
             if (maxAggRes.ok) {
                 const maxAggData = await maxAggRes.json();
-                // Parse aggregated maxima safely
-                let maxAggVol = Number(maxAggData?.max_aggregated_volume_weight ?? 0);
-                let maxAggCross = Number(maxAggData?.max_aggregated_cross_reference_weight ?? 0);
-                let maxAggTech = Number(maxAggData?.max_aggregated_technical_weight ?? 0);
-                let maxAggAvg = Number(maxAggData?.max_aggregated_avg_section_length_weight ?? 0);
+                // Parse maxima using the same keys as individual (max-cached) endpoint
+                let maxAggVol = Number(maxAggData?.max_volume_weight ?? 0);
+                let maxAggCross = Number(maxAggData?.max_cross_reference_weight ?? 0);
+                let maxAggTech = Number(maxAggData?.max_technical_weight ?? 0);
+                let maxAggAvg = Number(maxAggData?.max_avg_section_length_weight ?? 0);
                 if (Number.isNaN(maxAggVol)) maxAggVol = 0;
                 if (Number.isNaN(maxAggCross)) maxAggCross = 0;
                 if (Number.isNaN(maxAggTech)) maxAggTech = 0;
                 if (Number.isNaN(maxAggAvg)) maxAggAvg = 0;
 
-                const aggRawVolume = aggregatedResult.volumeWeight as number || 0;
-                const aggRawCross = aggregatedResult.crossReferenceWeight as number || 0;
-                const aggRawTech = aggregatedResult.technicalWeight as number || 0;
-                const aggRawAvg = aggregatedResult.avgSectionLengthWeight as number || 0;
-
-                aggregatedResult.volumeWeight = maxAggVol > 0 ? +(aggRawVolume / maxAggVol * 100) : 0;
-                aggregatedResult.crossReferenceWeight = maxAggCross > 0 ? +(aggRawCross / maxAggCross * 100) : 0;
-                aggregatedResult.technicalWeight = maxAggTech > 0 ? +(aggRawTech / maxAggTech * 100) : 0;
-                aggregatedResult.avgSectionLengthWeight = maxAggAvg > 0 ? +(aggRawAvg / maxAggAvg * 100) : 0;
+                // If maxima are present, normalize against them; otherwise fall back to proportional normalization
+                if (maxAggVol > 0 || maxAggCross > 0 || maxAggTech > 0 || maxAggAvg > 0) {
+                  aggregatedResult.volumeWeight = maxAggVol > 0 ? +(aggRawVolume / maxAggVol * 100) : 0;
+                  aggregatedResult.crossReferenceWeight = maxAggCross > 0 ? +(aggRawCross / maxAggCross * 100) : 0;
+                  aggregatedResult.technicalWeight = maxAggTech > 0 ? +(aggRawTech / maxAggTech * 100) : 0;
+                  aggregatedResult.avgSectionLengthWeight = maxAggAvg > 0 ? +(aggRawAvg / maxAggAvg * 100) : 0;
+                } else if (aggWeightSum > 0) {
+                  aggregatedResult.volumeWeight = +(aggRawVolume / aggWeightSum * 100);
+                  aggregatedResult.crossReferenceWeight = +(aggRawCross / aggWeightSum * 100);
+                  aggregatedResult.technicalWeight = +(aggRawTech / aggWeightSum * 100);
+                  aggregatedResult.avgSectionLengthWeight = +(aggRawAvg / aggWeightSum * 100);
+                } else {
+                  aggregatedResult.volumeWeight = 0;
+                  aggregatedResult.crossReferenceWeight = 0;
+                  aggregatedResult.technicalWeight = 0;
+                  aggregatedResult.avgSectionLengthWeight = 0;
+                }
+            } else {
+              // Max endpoint returned non-ok; fallback to proportional normalization when possible
+              if (aggWeightSum > 0) {
+                aggregatedResult.volumeWeight = +(aggRawVolume / aggWeightSum * 100);
+                aggregatedResult.crossReferenceWeight = +(aggRawCross / aggWeightSum * 100);
+                aggregatedResult.technicalWeight = +(aggRawTech / aggWeightSum * 100);
+                aggregatedResult.avgSectionLengthWeight = +(aggRawAvg / aggWeightSum * 100);
+              } else {
+                aggregatedResult.volumeWeight = 0;
+                aggregatedResult.crossReferenceWeight = 0;
+                aggregatedResult.technicalWeight = 0;
+                aggregatedResult.avgSectionLengthWeight = 0;
+              }
             }
           } catch (err) {
-            // Fallback: leave aggregatedResult as-is
+            // Fallback: proportional normalization if possible
+            const aggRawVolume = aggregatedResult.volumeWeight as number || 0;
+            const aggRawCross = aggregatedResult.crossReferenceWeight as number || 0;
+            const aggRawTech = aggregatedResult.technicalWeight as number || 0;
+            const aggRawAvg = aggregatedResult.avgSectionLengthWeight as number || 0;
+            const aggWeightSum = aggRawVolume + aggRawCross + aggRawTech + aggRawAvg;
+            if (aggWeightSum > 0) {
+              aggregatedResult.volumeWeight = +(aggRawVolume / aggWeightSum * 100);
+              aggregatedResult.crossReferenceWeight = +(aggRawCross / aggWeightSum * 100);
+              aggregatedResult.technicalWeight = +(aggRawTech / aggWeightSum * 100);
+              aggregatedResult.avgSectionLengthWeight = +(aggRawAvg / aggWeightSum * 100);
+            } else {
+              aggregatedResult.volumeWeight = 0;
+              aggregatedResult.crossReferenceWeight = 0;
+              aggregatedResult.technicalWeight = 0;
+              aggregatedResult.avgSectionLengthWeight = 0;
+            }
           }
         }
       } else if (endpoint === 'checksum') {

@@ -67,7 +67,6 @@ interface CrossCuttingTitle {
 interface CrossCuttingRadarChartProps {
   totalCfrTitles: number;
   sharedTitles: number;
-  exclusiveTitles: number;
   highImpactShared: number;
   sharedWithAgencies: number;
   crossCuttingTitles: CrossCuttingTitle[];
@@ -98,9 +97,6 @@ export default function CrossCuttingRadarChart({
     ? +((sharedTitles / totalCfrTitles) * 10).toFixed(1)
     : 0;
 
-  const exclusiveDensity = totalCfrTitles > 0
-    ? +((exclusiveTitles / totalCfrTitles) * 10).toFixed(1)
-    : 0;
 
   const highImpactBonus = crossCuttingTitles.length > 0
     ? Math.min((highImpactShared / crossCuttingTitles.length) * 10, 10)
@@ -110,7 +106,6 @@ export default function CrossCuttingRadarChart({
     { indicator: 'Impact Level', value: impactScore },
     { indicator: 'Agencies Involved', value: agencyBreadth },
     { indicator: 'Density (Shared)', value: sharedDensity },
-    { indicator: 'Density (Exclusive)', value: exclusiveDensity },
     { indicator: 'High Impact Bonus', value: highImpactBonus },
   ];
 
