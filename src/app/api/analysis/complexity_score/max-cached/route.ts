@@ -2,18 +2,38 @@ import { NextResponse } from 'next/server';
 import { prisma } from '../../../../../lib/prisma';
 
 // Cache for max complexity score - longer TTL since this changes infrequently
-const maxScoreCache = { score: 0, expires: 0 };
+interface MaxScoreCache {
+  score: number;
+  maxVolumeWeight: number;
+  maxCrossReferenceWeight: number;
+  maxTechnicalWeight: number;
+  maxAvgSectionLengthWeight: number;
+  expires: number;
+}
+
+const maxScoreCache: MaxScoreCache = {
+  score: 0,
+  maxVolumeWeight: 0,
+  maxCrossReferenceWeight: 0,
+  maxTechnicalWeight: 0,
+  maxAvgSectionLengthWeight: 0,
+  expires: 0
+};
 const MAX_SCORE_CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
 export async function GET() {
   console.log(`[Max Complexity Score - Cached] Starting calculation`);
   const startTime = Date.now();
 
-  // Check cache first
-  if (maxScoreCache.expires > Date.now() && maxScoreCache.score > 0) {
+  // Check cache first - ensure cache has new fields
+  if (maxScoreCache.expires > Date.now() && maxScoreCache.score > 0 && maxScoreCache.maxVolumeWeight > 0) {
     console.log(`[Max Complexity Score - Cached] Returning cached result: ${maxScoreCache.score}`);
     return NextResponse.json({
       max_complexity_score: maxScoreCache.score,
+      max_volume_weight: maxScoreCache.maxVolumeWeight,
+      max_cross_reference_weight: maxScoreCache.maxCrossReferenceWeight,
+      max_technical_weight: maxScoreCache.maxTechnicalWeight,
+      max_avg_section_length_weight: maxScoreCache.maxAvgSectionLengthWeight,
       cached: true,
       cache_expires: new Date(maxScoreCache.expires).toISOString()
     });
@@ -37,6 +57,10 @@ export async function GET() {
 
     let maxComplexityScore = 0;
     let maxAgency: { id: number; score: number } | null = null;
+    let maxVolumeWeight = 0;
+    let maxCrossReferenceWeight = 0;
+    let maxTechnicalWeight = 0;
+    let maxAvgSectionLengthWeight = 0;
 
     // Only calculate for top agencies to find the max
     for (const agency of topAgencies) {
@@ -84,14 +108,37 @@ export async function GET() {
       const crossReferences = Math.round(crossReferencesInSample * scaleFactor);
       const technicalTerms = Math.round(technicalTermsInSample * scaleFactor);
 
+      // Average words per section (use stored values for determinism)
+      const avgResult = await prisma.section.aggregate({
+        where: {
+          version: { title: { agencyId: agencyId } }
+        },
+        _avg: { wordCount: true }
+      });
+      const avgWordsPerSection = Math.round(avgResult._avg.wordCount || 0);
+
+      const avgSectionLengthWeight = 0.3;
+
       // Calculate complexity score using same formula
       const complexity = (
         (sectionCount * 0.5) +
         (crossReferences * 2) +
-        (technicalTerms * 0.1)
+        (technicalTerms * 0.1) +
+        (avgWordsPerSection * avgSectionLengthWeight)
       );
 
       const complexityScore = Math.round(complexity);
+
+      // Track per-metric maxima
+      const volumeWeight = sectionCount * 0.5;
+      const crossWeight = crossReferences * 2;
+      const technicalWeight = technicalTerms * 0.1;
+      const avgWeight = avgWordsPerSection * avgSectionLengthWeight;
+
+      if (volumeWeight > maxVolumeWeight) maxVolumeWeight = volumeWeight;
+      if (crossWeight > maxCrossReferenceWeight) maxCrossReferenceWeight = crossWeight;
+      if (technicalWeight > maxTechnicalWeight) maxTechnicalWeight = technicalWeight;
+      if (avgWeight > maxAvgSectionLengthWeight) maxAvgSectionLengthWeight = avgWeight;
 
       if (complexityScore > maxComplexityScore) {
         maxComplexityScore = complexityScore;
@@ -104,6 +151,10 @@ export async function GET() {
 
     // Update cache
     maxScoreCache.score = maxComplexityScore;
+    maxScoreCache.maxVolumeWeight = maxVolumeWeight;
+    maxScoreCache.maxCrossReferenceWeight = maxCrossReferenceWeight;
+    maxScoreCache.maxTechnicalWeight = maxTechnicalWeight;
+    maxScoreCache.maxAvgSectionLengthWeight = maxAvgSectionLengthWeight;
     maxScoreCache.expires = Date.now() + MAX_SCORE_CACHE_TTL;
 
     console.log(`[Max Complexity Score - Cached] Maximum score: ${maxComplexityScore}`);
@@ -113,6 +164,10 @@ export async function GET() {
       max_complexity_score: maxComplexityScore,
       max_agency: maxAgency,
       agencies_analyzed: topAgencies.length,
+      max_volume_weight: maxVolumeWeight,
+      max_cross_reference_weight: maxCrossReferenceWeight,
+      max_technical_weight: maxTechnicalWeight,
+      max_avg_section_length_weight: maxAvgSectionLengthWeight,
       cached: false,
       cache_expires: new Date(maxScoreCache.expires).toISOString()
     });

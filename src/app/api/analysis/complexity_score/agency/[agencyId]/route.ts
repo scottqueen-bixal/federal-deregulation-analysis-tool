@@ -13,6 +13,7 @@ interface ComplexityScoreResponse {
   relative_complexity_score: number;
   hierarchy_depth: number;
   cross_references: number;
+  average_section_length?: number;
   technical_terms: number;
   calculation_details: {
     total_sections: number;
@@ -23,6 +24,8 @@ interface ComplexityScoreResponse {
     structure_weight?: number;
     cross_reference_weight?: number;
     technical_weight?: number;
+    avg_section_length?: number;
+    avg_section_length_weight?: number;
     relative_score_out_of_100: number;
   };
 }
@@ -158,11 +161,27 @@ export async function GET(
     console.log(`[Complexity Score] Cross-references estimated: ${crossReferences}`);
     console.log(`[Complexity Score] Technical terms estimated: ${technicalTerms}`);
 
+    // Compute average words per section deterministically using stored word counts
+    const avgResult = await prisma.section.aggregate({
+      where: {
+        version: {
+          title: { agencyId: parseInt(agencyId) }
+        }
+      },
+      _avg: { wordCount: true }
+    });
+    const avgWordsPerSection = Math.round(avgResult._avg.wordCount || 0);
+    console.log(`[Complexity Score] Average words per section: ${avgWordsPerSection}`);
+
+    // Weight for average section length (tunable)
+    const avgSectionLengthWeight = 0.3;
+
     // Calculate complexity score using simplified factors
     const complexity = (
       (sectionCount * 0.5) +              // Volume weight based on total sections
       (crossReferences * 2) +             // Cross-reference weight
-      (technicalTerms * 0.1)              // Technical language weight
+      (technicalTerms * 0.1) +           // Technical language weight
+      (avgWordsPerSection * avgSectionLengthWeight) // Avg section length weight
     );
 
     const complexityScore = Math.round(complexity);
@@ -198,6 +217,7 @@ export async function GET(
       relative_complexity_score: relativeScore,
       hierarchy_depth: hierarchyDepth,
       cross_references: crossReferences,
+        avg_section_length: avgWordsPerSection,
       technical_terms: technicalTerms,
       calculation_details: {
         total_sections: sectionCount,
@@ -208,6 +228,9 @@ export async function GET(
         structure_weight: 0, // No longer using hierarchy depth
         cross_reference_weight: crossReferences * 2,
         technical_weight: technicalTerms * 0.1,
+        avg_section_length: avgWordsPerSection,
+        // Store the weighted contribution (words * weight) so client can normalize against maxima
+        avg_section_length_weight: Math.round(avgWordsPerSection * avgSectionLengthWeight),
         relative_score_out_of_100: relativeScore
       }
     };

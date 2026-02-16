@@ -40,11 +40,19 @@ export async function GET(request: Request) {
 
     let maxAggregatedScore = 0;
     let maxAgencyGroup: { parentId: number; parentName: string; score: number; agencyCount: number } | null = null;
+    let maxAggregatedVolumeWeight = 0;
+    let maxAggregatedCrossReferenceWeight = 0;
+    let maxAggregatedTechnicalWeight = 0;
+    let maxAggregatedAvgSectionLengthWeight = 0;
 
     // Calculate aggregated complexity for each parent + children group
     for (const parent of parentAgencies) {
       const allAgencyIds = [parent.id, ...parent.children.map(child => child.id)];
       let totalGroupComplexity = 0;
+      let groupVolumeTotal = 0;
+      let groupCrossTotal = 0;
+      let groupTechnicalTotal = 0;
+      let groupAvgTotal = 0;
 
       // Calculate complexity for each agency in the group
       for (const agencyId of allAgencyIds) {
@@ -101,15 +109,32 @@ export async function GET(request: Request) {
           const crossReferences = Math.round(crossReferencesInSample * scaleFactor);
           const technicalTerms = Math.round(technicalTermsInSample * scaleFactor);
 
+          // Average words per section for this agency
+          const avgResult = await prisma.section.aggregate({
+            where: { version: { title: { agencyId: agencyId } } },
+            _avg: { wordCount: true }
+          });
+          const avgWordsPerSection = Math.round(avgResult._avg.wordCount || 0);
+          const avgSectionLengthWeight = 0.3;
+
           // Calculate complexity score using same formula
+          const volumeWeight = sectionCount * 0.5;
+          const crossWeight = crossReferences * 2;
+          const technicalWeight = technicalTerms * 0.1;
+          const avgWeight = avgWordsPerSection * avgSectionLengthWeight;
+
           const complexity = (
-            (sectionCount * 0.5) +
-            (crossReferences * 2) +
-            (technicalTerms * 0.1)
+            volumeWeight + crossWeight + technicalWeight + avgWeight
           );
 
           const complexityScore = Math.round(complexity);
           totalGroupComplexity += complexityScore;
+
+          // Sum into group totals for aggregated maxima
+          groupVolumeTotal += volumeWeight;
+          groupCrossTotal += crossWeight;
+          groupTechnicalTotal += technicalWeight;
+          groupAvgTotal += avgWeight;
 
         } catch (error) {
           console.warn(`[Max Aggregated Complexity Score] Error calculating for agency ${agencyId}:`, error);
@@ -127,6 +152,12 @@ export async function GET(request: Request) {
         };
       }
 
+      // Track maxima for aggregated group-level weights
+      if (groupVolumeTotal > maxAggregatedVolumeWeight) maxAggregatedVolumeWeight = groupVolumeTotal;
+      if (groupCrossTotal > maxAggregatedCrossReferenceWeight) maxAggregatedCrossReferenceWeight = groupCrossTotal;
+      if (groupTechnicalTotal > maxAggregatedTechnicalWeight) maxAggregatedTechnicalWeight = groupTechnicalTotal;
+      if (groupAvgTotal > maxAggregatedAvgSectionLengthWeight) maxAggregatedAvgSectionLengthWeight = groupAvgTotal;
+
       console.log(`[Max Aggregated Complexity Score] ${parent.name}: ${totalGroupComplexity} (${allAgencyIds.length} agencies)`);
     }
 
@@ -141,6 +172,10 @@ export async function GET(request: Request) {
       max_aggregated_complexity_score: maxAggregatedScore,
       max_agency_group: maxAgencyGroup,
       parent_agencies_analyzed: parentAgencies.length,
+      max_aggregated_volume_weight: maxAggregatedVolumeWeight,
+      max_aggregated_cross_reference_weight: maxAggregatedCrossReferenceWeight,
+      max_aggregated_technical_weight: maxAggregatedTechnicalWeight,
+      max_aggregated_avg_section_length_weight: maxAggregatedAvgSectionLengthWeight,
       cached: false,
       cache_expires: new Date(maxAggregatedScoreCache.expires).toISOString()
     });

@@ -150,6 +150,7 @@ interface AnalysisData {
   volumeWeight?: number;
   crossReferenceWeight?: number;
   technicalWeight?: number;
+  avgSectionLengthWeight?: number;
   metrics?: {
     totalSections: number;
     totalWords: number;
@@ -167,11 +168,14 @@ interface ApiAnalysisResult {
   hierarchy_depth?: number;
   cross_references?: number;
   technical_terms?: number;
+  average_section_length?: number;
   calculation_details?: {
     total_sections: number;
     volume_weight?: number;
     cross_reference_weight?: number;
     technical_weight?: number;
+    avg_section_length?: number;
+    avg_section_length_weight?: number;
   };
 }
 
@@ -310,9 +314,60 @@ export default function AnalysisClientWrapper({
       if (endpoint === 'complexity_score' && data.complexity_score !== undefined) {
         data.complexityScore = Math.round(data.complexity_score);
         data.relativeComplexityScore = Math.min(Math.round(data.relative_complexity_score || 0), 100);
-        data.volumeWeight = data.calculation_details?.volume_weight || 0;
-        data.crossReferenceWeight = data.calculation_details?.cross_reference_weight || 0;
-        data.technicalWeight = data.calculation_details?.technical_weight || 0;
+        // Map raw weights from API
+        const rawVolume = data.calculation_details?.volume_weight || 0;
+        const rawCross = data.calculation_details?.cross_reference_weight || 0;
+        const rawTech = data.calculation_details?.technical_weight || 0;
+        const rawAvg = data.calculation_details?.avg_section_length_weight || 0;
+
+        // Normalize each metric against global maxima so axes are comparable
+        try {
+          const maxRes = await fetch('/api/analysis/complexity_score/max-cached?bustCache=' + Date.now());
+          if (maxRes.ok) {
+              const maxData = await maxRes.json();
+              // Parse numeric maxima safely
+              let maxVol = Number(maxData?.max_volume_weight ?? 0);
+              let maxCross = Number(maxData?.max_cross_reference_weight ?? 0);
+              let maxTech = Number(maxData?.max_technical_weight ?? 0);
+              let maxAvg = Number(maxData?.max_avg_section_length_weight ?? 0);
+              if (Number.isNaN(maxVol)) maxVol = 0;
+              if (Number.isNaN(maxCross)) maxCross = 0;
+              if (Number.isNaN(maxTech)) maxTech = 0;
+              if (Number.isNaN(maxAvg)) maxAvg = 0;
+
+              data.volumeWeight = maxVol > 0 ? +(rawVolume / maxVol * 100) : 0;
+              data.crossReferenceWeight = maxCross > 0 ? +(rawCross / maxCross * 100) : 0;
+              data.technicalWeight = maxTech > 0 ? +(rawTech / maxTech * 100) : 0;
+              data.avgSectionLengthWeight = maxAvg > 0 ? +(rawAvg / maxAvg * 100) : 0;
+          } else {
+            // Fallback to proportional normalization if max endpoint fails
+            const weightSum = rawVolume + rawCross + rawTech + rawAvg;
+            if (weightSum > 0) {
+              data.volumeWeight = +(rawVolume / weightSum * 100);
+              data.crossReferenceWeight = +(rawCross / weightSum * 100);
+              data.technicalWeight = +(rawTech / weightSum * 100);
+              data.avgSectionLengthWeight = +(rawAvg / weightSum * 100);
+            } else {
+              data.volumeWeight = 0;
+              data.crossReferenceWeight = 0;
+              data.technicalWeight = 0;
+              data.avgSectionLengthWeight = 0;
+            }
+          }
+        } catch (e) {
+          const weightSum = rawVolume + rawCross + rawTech + rawAvg;
+          if (weightSum > 0) {
+            data.volumeWeight = +(rawVolume / weightSum * 100);
+            data.crossReferenceWeight = +(rawCross / weightSum * 100);
+            data.technicalWeight = +(rawTech / weightSum * 100);
+            data.avgSectionLengthWeight = +(rawAvg / weightSum * 100);
+          } else {
+            data.volumeWeight = 0;
+            data.crossReferenceWeight = 0;
+            data.technicalWeight = 0;
+            data.avgSectionLengthWeight = 0;
+          }
+        }
 
         // Ensure metrics structure exists for individual agencies
         if (data.calculation_details?.total_sections) {
@@ -470,6 +525,8 @@ export default function AnalysisClientWrapper({
               sum + (result.calculation_details?.cross_reference_weight || 0), 0),
             technicalWeight: validScores.reduce((sum, result) =>
               sum + (result.calculation_details?.technical_weight || 0), 0),
+            avgSectionLengthWeight: validScores.reduce((sum, result) =>
+              sum + (result.calculation_details?.avg_section_length_weight || 0), 0),
             metrics: {
               totalSections: totalSections,
               totalWords: aggregatedWordCount, // Use actual aggregated word count
@@ -478,6 +535,35 @@ export default function AnalysisClientWrapper({
               hierarchyDepth: Math.max(...validScores.map(result => result.hierarchy_depth || 3))
             }
           };
+          // Normalize aggregated raw weights into percentages for display
+          // Normalize aggregated weights against aggregated maxima
+          try {
+            const maxAggRes = await fetch('/api/analysis/complexity_score/max-aggregated?bustCache=true');
+            if (maxAggRes.ok) {
+                const maxAggData = await maxAggRes.json();
+                // Parse aggregated maxima safely
+                let maxAggVol = Number(maxAggData?.max_aggregated_volume_weight ?? 0);
+                let maxAggCross = Number(maxAggData?.max_aggregated_cross_reference_weight ?? 0);
+                let maxAggTech = Number(maxAggData?.max_aggregated_technical_weight ?? 0);
+                let maxAggAvg = Number(maxAggData?.max_aggregated_avg_section_length_weight ?? 0);
+                if (Number.isNaN(maxAggVol)) maxAggVol = 0;
+                if (Number.isNaN(maxAggCross)) maxAggCross = 0;
+                if (Number.isNaN(maxAggTech)) maxAggTech = 0;
+                if (Number.isNaN(maxAggAvg)) maxAggAvg = 0;
+
+                const aggRawVolume = aggregatedResult.volumeWeight as number || 0;
+                const aggRawCross = aggregatedResult.crossReferenceWeight as number || 0;
+                const aggRawTech = aggregatedResult.technicalWeight as number || 0;
+                const aggRawAvg = aggregatedResult.avgSectionLengthWeight as number || 0;
+
+                aggregatedResult.volumeWeight = maxAggVol > 0 ? +(aggRawVolume / maxAggVol * 100) : 0;
+                aggregatedResult.crossReferenceWeight = maxAggCross > 0 ? +(aggRawCross / maxAggCross * 100) : 0;
+                aggregatedResult.technicalWeight = maxAggTech > 0 ? +(aggRawTech / maxAggTech * 100) : 0;
+                aggregatedResult.avgSectionLengthWeight = maxAggAvg > 0 ? +(aggRawAvg / maxAggAvg * 100) : 0;
+            }
+          } catch (err) {
+            // Fallback: leave aggregatedResult as-is
+          }
         }
       } else if (endpoint === 'checksum') {
         // For checksum, we can create a combined hash or just show the parent's checksum
@@ -841,6 +927,7 @@ export default function AnalysisClientWrapper({
                   volumeWeight={displayData.volumeWeight}
                   crossReferenceWeight={displayData.crossReferenceWeight}
                   technicalWeight={displayData.technicalWeight}
+                  avgSectionLengthWeight={displayData.avgSectionLengthWeight}
                 />
               );
             })()}

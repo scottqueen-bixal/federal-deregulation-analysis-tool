@@ -25,6 +25,7 @@ interface ComplexityRadarChartProps {
   volumeWeight: number;
   crossReferenceWeight: number;
   technicalWeight: number;
+  avgSectionLengthWeight?: number;
 }
 
 function WrappedAngleTick({ x = 0, y = 0, cx = 0, cy = 0, payload }: PolarAngleTickProps) {
@@ -70,11 +71,13 @@ export default function ComplexityRadarChart({
   volumeWeight,
   crossReferenceWeight,
   technicalWeight,
+  avgSectionLengthWeight = 0,
 }: ComplexityRadarChartProps) {
   const data = [
-    { indicator: 'Volume', value: Math.round(volumeWeight) },
-    { indicator: 'Cross References', value: Math.round(crossReferenceWeight) },
-    { indicator: 'Technical Density', value: Math.round(technicalWeight) },
+    { indicator: 'Volume', value: +(volumeWeight || 0).toFixed(1) },
+    { indicator: 'Cross References', value: +(crossReferenceWeight || 0).toFixed(1) },
+    { indicator: 'Technical Density', value: +(technicalWeight || 0).toFixed(1) },
+    { indicator: 'Avg Section Length', value: +(avgSectionLengthWeight || 0).toFixed(1) },
   ];
 
   return (
