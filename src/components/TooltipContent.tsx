@@ -49,6 +49,7 @@ export function ComplexityTooltipContent() {
         <li><strong>Volume:</strong> Total number of regulatory sections</li>
         <li><strong>Cross-references:</strong> Citations to other CFR sections</li>
         <li><strong>Technical density:</strong> Regulatory jargon frequency</li>
+        <li><strong>Avg section length:</strong> Average words per section (regulatory density)</li>
         <li><strong>Relative scaling:</strong> Normalized against highest complexity agency</li>
       </ul>
       <div className="mb-3 space-y-1 text-gray-700">
