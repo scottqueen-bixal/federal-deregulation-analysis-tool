@@ -234,36 +234,44 @@ export default function AnalysisClientWrapper({
     if (!crossCuttingTitles.length) return { score: 0, level: 'MINIMAL' as const };
 
     // Factor 1: Impact distribution (weighted by impact level)
-    const impactScore = crossCuttingTitles.reduce((score: number, title) => {
+    const impactRaw = crossCuttingTitles.reduce((score: number, title) => {
       if (title.impactLevel === 'HIGH') return score + 3;
       if (title.impactLevel === 'MEDIUM') return score + 2;
       return score + 1; // LOW
     }, 0);
 
-    // Factor 2: Agency breadth (more agencies = higher complexity)
-    const agencyBreadthScore = Math.min(summary.sharedWithAgencies * 2, 10); // Cap at 10
+    // Normalize impact to 0-10 so it scales with the number of titles
+    const maxImpactPerTitle = 3;
+    const maxImpactScore = crossCuttingTitles.length * maxImpactPerTitle;
+    const impactNormalized = maxImpactScore > 0 ? +(impactRaw / maxImpactScore * 10).toFixed(1) : 0;
 
-    // Factor 3: Regulatory density (percentage of shared titles)
-    const densityScore = (summary.sharedTitles / summary.totalCfrTitles) * 10;
+    // Factor 2: Agency breadth (more agencies = higher complexity) - slightly reduced multiplier
+    const agencyBreadthScore = Math.min(summary.sharedWithAgencies * 1.5, 10); // Cap at 10
 
-    // Factor 4: High-impact concentration (bonus for multiple high-impact titles)
-    const highImpactBonus = summary.highImpactShared > 1 ? summary.highImpactShared * 1.5 : 0;
+    // Factor 3: Regulatory density (percentage of shared titles) normalized to 0-10
+    const densityScore = summary.totalCfrTitles > 0
+      ? +((summary.sharedTitles / summary.totalCfrTitles) * 10).toFixed(1)
+      : 0;
 
-    // Weighted final score (max ~30)
-    const rawScore = (impactScore * 0.4) + (agencyBreadthScore * 0.3) + (densityScore * 0.2) + (highImpactBonus * 0.1);
+    // Factor 4: High-impact concentration (normalized bonus 0-10)
+    const highImpactBonus = crossCuttingTitles.length > 0
+      ? Math.min((summary.highImpactShared / crossCuttingTitles.length) * 10, 10)
+      : 0;
 
-    // Keep raw score instead of normalizing to 100
-    const finalScore = Math.min(rawScore, 30);
+    // Weighted final score on a 0-10 scale (weights sum to 1)
+    const rawScore = (impactNormalized * 0.35) + (agencyBreadthScore * 0.25) + (densityScore * 0.25) + (highImpactBonus * 0.15);
 
-    // Determine severity level based on new ranges
+    const finalScore = Math.min(Math.round(rawScore), 10);
+
+    // Determine severity level based on balanced ranges
     let level: 'MINIMAL' | 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
-    if (finalScore < 2) level = 'MINIMAL';
-    else if (finalScore < 4) level = 'LOW';
-    else if (finalScore < 6) level = 'MODERATE';
-    else if (finalScore < 11) level = 'HIGH';
+    if (finalScore < 1) level = 'MINIMAL';
+    else if (finalScore < 3) level = 'LOW';
+    else if (finalScore < 5) level = 'MODERATE';
+    else if (finalScore < 7) level = 'HIGH';
     else level = 'CRITICAL';
 
-    return { score: Math.round(finalScore), level };
+    return { score: finalScore, level };
   }, []);
 
   const crossCuttingSeverity = useMemo(() =>

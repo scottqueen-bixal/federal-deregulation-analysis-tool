@@ -81,14 +81,18 @@ export default function CrossCuttingRadarChart({
   sharedWithAgencies,
   crossCuttingTitles,
 }: CrossCuttingRadarChartProps) {
-  // Derive the five weighted indicator values (same formula as severity calc)
-  const impactScore = crossCuttingTitles.reduce((score, title) => {
+  // Derive the five normalized indicator values (match severity calculation)
+  const impactRaw = crossCuttingTitles.reduce((score, title) => {
     if (title.impactLevel === 'HIGH') return score + 3;
     if (title.impactLevel === 'MEDIUM') return score + 2;
     return score + 1;
   }, 0);
 
-  const agencyBreadth = Math.min(sharedWithAgencies * 2, 10);
+  const maxImpactPerTitle = 3;
+  const maxImpactScore = crossCuttingTitles.length * maxImpactPerTitle;
+  const impactScore = maxImpactScore > 0 ? +(impactRaw / maxImpactScore * 10).toFixed(1) : 0;
+
+  const agencyBreadth = Math.min(sharedWithAgencies * 1.5, 10);
 
   const sharedDensity = totalCfrTitles > 0
     ? +((sharedTitles / totalCfrTitles) * 10).toFixed(1)
@@ -98,8 +102,8 @@ export default function CrossCuttingRadarChart({
     ? +((exclusiveTitles / totalCfrTitles) * 10).toFixed(1)
     : 0;
 
-  const highImpactBonus = highImpactShared > 1
-    ? +(highImpactShared * 1.5).toFixed(1)
+  const highImpactBonus = crossCuttingTitles.length > 0
+    ? Math.min((highImpactShared / crossCuttingTitles.length) * 10, 10)
     : 0;
 
   const data = [
