@@ -75,7 +75,6 @@ interface CrossCuttingRadarChartProps {
 export default function CrossCuttingRadarChart({
   totalCfrTitles,
   sharedTitles,
-  exclusiveTitles,
   highImpactShared,
   sharedWithAgencies,
   crossCuttingTitles,
