@@ -30,6 +30,7 @@
     "prisma": "^6.15.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "recharts": "3.7.0",
     "xml2js": "^0.6.2"
   },
   "devDependencies": {

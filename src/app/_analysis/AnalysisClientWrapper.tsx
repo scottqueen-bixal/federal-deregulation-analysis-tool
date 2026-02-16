@@ -6,6 +6,7 @@ import AgencySelector from '../../components/AgencySelector';
 import MetricCard from '../../components/MetricCard';
 import LoadingSpinner from '../../components/LoadingSpinner/LoadingSpinner';
 import ErrorBoundary from '../../components/ErrorBoundary';
+import ComplexityRadarChart from '../../components/ComplexityRadarChart';
 import {
   WordCountTooltipContent,
   ChecksumTooltipContent,
@@ -146,6 +147,9 @@ interface AnalysisData {
   checksum?: string;
   complexityScore?: number;
   relativeComplexityScore?: number;
+  volumeWeight?: number;
+  crossReferenceWeight?: number;
+  technicalWeight?: number;
   metrics?: {
     totalSections: number;
     totalWords: number;
@@ -161,8 +165,13 @@ interface ApiAnalysisResult {
   complexity_score?: number;
   relative_complexity_score?: number;
   hierarchy_depth?: number;
+  cross_references?: number;
+  technical_terms?: number;
   calculation_details?: {
     total_sections: number;
+    volume_weight?: number;
+    cross_reference_weight?: number;
+    technical_weight?: number;
   };
 }
 
@@ -293,6 +302,9 @@ export default function AnalysisClientWrapper({
       if (endpoint === 'complexity_score' && data.complexity_score !== undefined) {
         data.complexityScore = Math.round(data.complexity_score);
         data.relativeComplexityScore = Math.round(data.relative_complexity_score || 0);
+        data.volumeWeight = data.calculation_details?.volume_weight || 0;
+        data.crossReferenceWeight = data.calculation_details?.cross_reference_weight || 0;
+        data.technicalWeight = data.calculation_details?.technical_weight || 0;
 
         // Ensure metrics structure exists for individual agencies
         if (data.calculation_details?.total_sections) {
@@ -442,6 +454,12 @@ export default function AnalysisClientWrapper({
           aggregatedResult = {
             complexityScore: Math.round(totalComplexity),
             relativeComplexityScore: relativeComplexity,
+            volumeWeight: validScores.reduce((sum, result) =>
+              sum + (result.calculation_details?.volume_weight || 0), 0),
+            crossReferenceWeight: validScores.reduce((sum, result) =>
+              sum + (result.calculation_details?.cross_reference_weight || 0), 0),
+            technicalWeight: validScores.reduce((sum, result) =>
+              sum + (result.calculation_details?.technical_weight || 0), 0),
             metrics: {
               totalSections: totalSections,
               totalWords: aggregatedWordCount, // Use actual aggregated word count
@@ -786,6 +804,24 @@ export default function AnalysisClientWrapper({
               'text-red-700 dark:text-red-400'
             }
             ariaLabel={`Complexity score: ${getDisplayData().relativeComplexityScore || 'Not available'} out of 100`}
+            additionalContent={(() => {
+              const displayData = getDisplayData();
+              if (
+                displayData.volumeWeight === undefined ||
+                displayData.crossReferenceWeight === undefined ||
+                displayData.technicalWeight === undefined
+              ) {
+                return null;
+              }
+
+              return (
+                <ComplexityRadarChart
+                  volumeWeight={displayData.volumeWeight}
+                  crossReferenceWeight={displayData.crossReferenceWeight}
+                  technicalWeight={displayData.technicalWeight}
+                />
+              );
+            })()}
           />
           </div>
         </ErrorBoundary>
