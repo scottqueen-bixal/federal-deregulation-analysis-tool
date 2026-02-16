@@ -282,7 +282,7 @@ export default function AnalysisClientWrapper({
     return agency?.children && agency.children.length > 0;
   }, [getSelectedAgencyDetails]);
 
-  const fetchAnalysis = useCallback(async (endpoint: string, agencyId?: number, skipLoadingState = false) => {
+  const fetchAnalysis = useCallback(async (endpoint: string, agencyId?: number, skipLoadingState = false, existingWordCount?: number) => {
     const targetAgencyId = agencyId || selectedAgency;
     if (!targetAgencyId) return;
 
@@ -309,7 +309,7 @@ export default function AnalysisClientWrapper({
         // Ensure metrics structure exists for individual agencies
         if (data.calculation_details?.total_sections) {
           // Get current word count from state or data
-          const currentWordCount = data.wordCount || analysisData.wordCount || 0;
+          const currentWordCount = existingWordCount ?? data.wordCount ?? analysisData.wordCount ?? 0;
           data.metrics = {
             totalSections: data.calculation_details.total_sections,
             totalWords: currentWordCount,
@@ -321,8 +321,10 @@ export default function AnalysisClientWrapper({
       }
 
       dispatch({ type: 'SET_ANALYSIS_DATA', payload: data });
+      return data as ApiAnalysisResult;
     } catch (error) {
       console.error('Error fetching analysis:', error);
+      return null;
     } finally {
       // Clear loading state
       if (endpoint === 'word_count') dispatch({ type: 'SET_LOADING', payload: { wordCount: false } });
@@ -555,14 +557,18 @@ export default function AnalysisClientWrapper({
 
       // Fetch individual agency data only (not aggregated)
       // Run most operations in parallel, then complexity score last
+      const wordCountPromise = fetchAnalysis('word_count', selectedAgency, true);
+
       await Promise.all([
         fetchCrossCuttingData(selectedAgency, true),
-        fetchAnalysis('word_count', selectedAgency, true),
+        wordCountPromise,
         fetchAnalysis('checksum', selectedAgency, true)
       ]);
 
+      const wordCountData = await wordCountPromise;
+
       // Fetch complexity score last (it may depend on word count data)
-      await fetchAnalysis('complexity_score', selectedAgency, true);
+      await fetchAnalysis('complexity_score', selectedAgency, true, wordCountData?.wordCount);
     }
   }, [selectedAgency, agencies, fetchAggregatedAnalysis, fetchAnalysis, fetchCrossCuttingData]);
 
@@ -589,14 +595,18 @@ export default function AnalysisClientWrapper({
 
     // Fetch all data for the new agency in parallel
     // Run most operations in parallel, then complexity score last
+    const wordCountPromise = fetchAnalysis('word_count', agencyId, true);
+
     await Promise.all([
       fetchCrossCuttingData(agencyId, true),
-      fetchAnalysis('word_count', agencyId, true),
+      wordCountPromise,
       fetchAnalysis('checksum', agencyId, true)
     ]);
 
+    const wordCountData = await wordCountPromise;
+
     // Fetch complexity score last (it may depend on word count data)
-    await fetchAnalysis('complexity_score', agencyId, true);
+    await fetchAnalysis('complexity_score', agencyId, true, wordCountData?.wordCount);
 
     // Safe window API usage
     if (typeof window !== 'undefined') {
@@ -666,14 +676,18 @@ export default function AnalysisClientWrapper({
 
         // Fetch individual agency data in parallel to avoid waterfalls
         // Run most operations in parallel, then complexity score last
+        const wordCountPromise = fetchAnalysis('word_count', agencyId, true);
+
         await Promise.all([
           fetchCrossCuttingData(agencyId, true),
-          fetchAnalysis('word_count', agencyId, true),
+          wordCountPromise,
           fetchAnalysis('checksum', agencyId, true)
         ]);
 
+        const wordCountData = await wordCountPromise;
+
         // Fetch complexity score last (it may depend on word count data)
-        await fetchAnalysis('complexity_score', agencyId, true);
+        await fetchAnalysis('complexity_score', agencyId, true, wordCountData?.wordCount);
       }
     }
   }, [agencies, fetchAggregatedAnalysis, fetchCrossCuttingData, fetchAnalysis]);
