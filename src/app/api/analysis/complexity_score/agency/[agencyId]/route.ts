@@ -179,7 +179,7 @@ export async function GET(
         const maxData = await maxResponse.json();
         const maxScore = maxData.max_complexity_score;
         if (maxScore > 0) {
-          relativeScore = Math.round((complexityScore / maxScore) * 100);
+          relativeScore = Math.min(Math.round((complexityScore / maxScore) * 100), 100);
           console.log(`[Complexity Score] Relative score: ${relativeScore}/100 (${complexityScore}/${maxScore})`);
         }
       }
@@ -187,7 +187,7 @@ export async function GET(
       console.warn(`[Complexity Score] Could not fetch max score, using estimate:`, error);
       // Fallback to estimate
       const estimatedMaxScore = 100000;
-      relativeScore = Math.round((complexityScore / estimatedMaxScore) * 100);
+      relativeScore = Math.min(Math.round((complexityScore / estimatedMaxScore) * 100), 100);
     }
 
     console.log(`[Complexity Score] Total time: ${Date.now() - startTime}ms`);

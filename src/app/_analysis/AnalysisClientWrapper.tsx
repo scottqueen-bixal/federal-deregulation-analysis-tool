@@ -301,7 +301,7 @@ export default function AnalysisClientWrapper({
       // Handle field mapping for complexity score API
       if (endpoint === 'complexity_score' && data.complexity_score !== undefined) {
         data.complexityScore = Math.round(data.complexity_score);
-        data.relativeComplexityScore = Math.round(data.relative_complexity_score || 0);
+        data.relativeComplexityScore = Math.min(Math.round(data.relative_complexity_score || 0), 100);
         data.volumeWeight = data.calculation_details?.volume_weight || 0;
         data.crossReferenceWeight = data.calculation_details?.cross_reference_weight || 0;
         data.technicalWeight = data.calculation_details?.technical_weight || 0;
@@ -449,8 +449,8 @@ export default function AnalysisClientWrapper({
             }
           } catch (error) {
             console.warn('Could not fetch max aggregated score for relative calculation:', error);
-            // Fallback: use the highest relative score among constituent agencies
-            relativeComplexity = Math.max(...validScores.map(result => result.relative_complexity_score || 0));
+            // Fallback: use the highest relative score among constituent agencies, capped at 100
+            relativeComplexity = Math.min(Math.max(...validScores.map(result => result.relative_complexity_score || 0)), 100);
           }
 
           aggregatedResult = {

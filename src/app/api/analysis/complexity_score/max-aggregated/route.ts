@@ -62,8 +62,9 @@ export async function GET(request: Request) {
 
           if (sectionCount === 0) continue;
 
-          // Use small sample for performance
-          const sampleSize = Math.min(sectionCount, 20);
+          // Use same sample size as per-agency calculation for consistency
+          const sampleSize = Math.min(sectionCount, 50);
+          const randomSkip = sectionCount > sampleSize ? Math.floor(Math.random() * (sectionCount - sampleSize)) : 0;
           const sections = await prisma.section.findMany({
             where: {
               version: {
@@ -75,7 +76,8 @@ export async function GET(request: Request) {
             select: {
               textContent: true
             },
-            take: sampleSize
+            take: sampleSize,
+            skip: randomSkip
           });
 
           // Fast text analysis
