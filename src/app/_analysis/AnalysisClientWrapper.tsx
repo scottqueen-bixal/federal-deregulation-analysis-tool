@@ -12,6 +12,7 @@ import {
   ChecksumTooltipContent,
   ComplexityTooltipContent
 } from '../../components/TooltipContent';
+import { calculateTimeToRead } from '../../lib/timeToRead';
 
 // Lazy load heavy components
 const CrossCuttingAnalysis = lazy(() => import('../../components/CrossCuttingAnalysis'));
@@ -907,6 +908,18 @@ export default function AnalysisClientWrapper({
                         const avgWords = getDisplayData().metrics?.avgWordsPerSection;
                         return avgWords && avgWords > 0 ? avgWords.toFixed(1) : 'N/A';
                       })()
+                    )}
+                  </dd>
+                </div>
+                <div className="flex justify-between py-1 pt-2">
+                  <dt className="font-medium">Time to read:</dt>
+                  <dd className="text-card-foreground">
+                    {loading.wordCount ? (
+                      <span className="text-gray-400">Loading...</span>
+                    ) : (
+                      getDisplayData().wordCount 
+                        ? calculateTimeToRead(getDisplayData().wordCount)
+                        : 'N/A'
                     )}
                   </dd>
                 </div>
