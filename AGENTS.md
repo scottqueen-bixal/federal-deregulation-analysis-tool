@@ -1,6 +1,14 @@
 # Federal Deregulation Analysis Tool - Agent Guidelines
 
-This document provides comprehensive guidelines for AI coding agents working on the Federal Deregulation Analysis Tool project. It includes build/test commands, code style guidelines, and domain-specific best practices.
+This document provides comprehensive guidelines for AI coding agents working on the Federal Deregulation Analysis Tool project. It includes build/test commands, code style guidelines, domain-specific best practices, and architectural patterns.
+
+## Table of Contents
+- [Build, Lint, and Test Commands](#build-lint-and-test-commands)
+- [Domain Concepts](#domain-concepts)
+- [Architecture & Patterns](#architecture--patterns)
+- [Code Style Guidelines](#code-style-guidelines)
+- [Common Pitfalls](#common-pitfalls)
+- [Key Best Practices](#key-best-practices)
 
 ## Build, Lint, and Test Commands
 
@@ -36,6 +44,225 @@ This document provides comprehensive guidelines for AI coding agents working on 
 ### Data Ingestion
 - `npm run ingest:test` - Ingest data for 2 agencies (fast testing)
 - `npm run ingest:all` - Ingest all federal agency data (30+ minutes)
+
+## Domain Concepts
+
+### Overview
+This application analyzes federal regulations from the **Electronic Code of Federal Regulations (eCFR)**, providing insights into regulatory complexity, historical changes, and cross-cutting analysis across government agencies.
+
+### Data Model
+
+The Prisma schema defines four core entities (see [prisma/schema.prisma](prisma/schema.prisma)):
+
+#### Agency
+Federal agencies with hierarchical parent-child relationships:
+- **Self-referential structure**: Agencies can have parent agencies and children (sub-agencies)
+- **Aggregation support**: Analysis can include sub-agencies (e.g., EPA includes regional offices)
+- **Unique slug**: URL-friendly identifier for routing
+- **Example**: Environmental Protection Agency (EPA) has multiple regional offices as children
+
+#### Title
+Code of Federal Regulations (CFR) titles assigned to agencies:
+- **Unique CFR code**: Format like "40-environmental-protection-agency"
+- **Agency relationship**: Each title belongs to one primary agency
+- **Cross-cutting**: Some CFR titles may be referenced by multiple agencies
+- **Example**: Title 40 (Protection of Environment) belongs to EPA
+
+#### Version
+Timestamped snapshots of regulation content:
+- **Temporal tracking**: Multiple versions per title for historical analysis
+- **Structure + Content**: Stores both JSON structure and XML content
+- **Composite uniqueness**: `[titleId, date]` prevents duplicate versions
+- **Ingestion point**: Created during data ingestion from eCFR API
+
+#### Section
+Individual regulation sections with pre-computed metrics:
+- **Text content**: Full regulatory text for analysis
+- **Pre-computed metrics**: `wordCount` and `checksum` for efficiency
+- **Unique per version**: `[versionId, identifier]` constraint
+- **Performance**: Enables fast aggregation queries without parsing
+
+### Key Domain Logic
+
+#### Hierarchical Aggregation Pattern
+```typescript
+// Include sub-agencies in analysis
+where: {
+  OR: [
+    { id: agencyId },           // Primary agency
+    { parentId: agencyId }      // All sub-agencies
+  ]
+}
+```
+
+#### Cross-Cutting Analysis
+Identifies regulatory overlap across agencies:
+- **Shared CFR Titles**: Titles referenced by multiple agencies
+- **Severity Scoring**:
+  - LOW: 2 agencies
+  - MEDIUM: 3 agencies
+  - HIGH: 4+ agencies
+- **Use Case**: Identifies coordination opportunities and regulatory conflicts
+
+#### Complexity Scoring
+Multi-factor calculation of regulatory complexity:
+- **Factors**: Hierarchy depth, cross-references, technical terms, section length
+- **Relative Scoring**: Percentile-based (0-100 scale)
+- **Performance**: Uses random sampling (50 sections) for large datasets
+- **Caching**: In-memory cache to prevent recalculation
+
+#### Content Integrity
+Checksum-based verification system:
+- **Per-Section Checksums**: Detect content changes between versions
+- **Use Case**: Identify modified, added, or removed regulations
+- **Historical Tracking**: Compare versions over time
+
+## Architecture & Patterns
+
+### Tech Stack
+- **Next.js 16.1.6** (App Router) - Full-stack React framework with Server Components
+- **React 19.2.4** - Latest React with concurrent features
+- **TypeScript 5** - Strict mode enabled throughout
+- **Prisma 6.15.0** - Type-safe ORM with PostgreSQL
+- **PostgreSQL 15** - Primary data store in Docker
+- **Tailwind CSS 4** - Utility-first styling
+- **Jest 30** - Testing framework with @jest/globals
+
+### Server-First Architecture
+
+**Default Pattern**: Server Components for data fetching
+```typescript
+// Server Component (app/page.tsx)
+export default async function Page() {
+  const agencies = await prisma.agency.findMany({
+    include: { parent: true, children: true }
+  });
+  return <AnalysisClient initialData={agencies} />;
+}
+```
+
+**Client Components**: Only for interactivity with `'use client'`
+```typescript
+// Client Component (components/AgencySelector.tsx)
+'use client';
+export default function AgencySelector({ agencies, onChange }) {
+  const [selected, setSelected] = useState(null);
+  // Interactive UI logic
+}
+```
+
+**API Routes**: For dynamic client-side data fetching
+- **Pattern**: `/api/[category]/[resource]`
+- **Caching**: `next: { revalidate: seconds }` for Server Component fetches
+- **Client-Side**: Use `fetch()` from Client Components
+
+### Prisma Integration
+
+**Singleton Pattern** ([src/lib/prisma.ts](src/lib/prisma.ts)):
+```typescript
+const globalForPrisma = globalThis as { prisma?: PrismaClient };
+export const prisma = globalForPrisma.prisma ?? new PrismaClient();
+if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+```
+
+**Critical Rules**:
+- ✅ Use Prisma ONLY in Server Components, Server Actions, or API Routes
+- ❌ NEVER import Prisma in Client Components
+- ✅ Always use the singleton from `@/lib/prisma`
+- ✅ Check for null results from `findUnique` operations
+
+**Query Patterns**:
+```typescript
+// ✅ GOOD: Efficient aggregation
+const result = await prisma.section.aggregate({
+  where: { version: { title: { agencyId } } },
+  _sum: { wordCount: true }
+});
+
+// ❌ BAD: N+1 query problem
+for (const agency of agencies) {
+  const titles = await prisma.title.findMany({ where: { agencyId: agency.id } });
+}
+
+// ✅ GOOD: Include relations
+const agencies = await prisma.agency.findMany({
+  include: { titles: true }
+});
+```
+
+### State Management
+
+**useReducer for Complex State** ([src/app/_analysis/AnalysisClientWrapper.tsx](src/app/_analysis/AnalysisClientWrapper.tsx)):
+```typescript
+interface AnalysisState {
+  selectedAgency: number | null;
+  analysisData: AnalysisData;
+  loading: LoadingState;
+  includeSubAgencies: boolean;
+}
+
+type AnalysisAction = 
+  | { type: 'SET_SELECTED_AGENCY'; payload: number | null }
+  | { type: 'SET_LOADING'; payload: Partial<LoadingState> };
+
+const [state, dispatch] = useReducer(analysisReducer, initialState);
+```
+
+**Performance Optimizations**:
+- `React.memo()` for expensive components
+- `useMemo()` and `useCallback()` for derived state
+- Lazy loading with `React.lazy()`
+
+### Error Handling
+
+**Three-Layer Strategy**:
+
+1. **Component Level** ([src/components/ErrorBoundary.tsx](src/components/ErrorBoundary.tsx)):
+   - Catches React rendering errors
+   - Auto-reset on prop changes
+   - Development vs. production UI
+
+2. **Route Level** ([src/app/error.tsx](src/app/error.tsx)):
+   - Next.js App Router error boundary
+   - User-facing error UI with reset functionality
+
+3. **API Level**:
+```typescript
+try {
+  const result = await prisma.agency.findMany();
+  return NextResponse.json({ result });
+} catch (error) {
+  console.error(error);
+  return NextResponse.json(
+    { error: 'Failed to fetch agencies' }, 
+    { status: 500 }
+  );
+}
+```
+
+### Docker Architecture
+
+**Two-Container Setup**:
+- **PostgreSQL 15**: Database with volume persistence
+- **Next.js**: Application container with health checks
+
+**Entrypoint Script** ([entrypoint.sh](entrypoint.sh)):
+- Checks package-lock.json hash
+- Reinstalls dependencies if changed
+- Runs Prisma migrations
+- Starts Next.js dev server
+
+**Common Commands**:
+```bash
+# Full rebuild (clears volumes)
+docker-compose down -v && docker-compose up --build
+
+# Development with hot-reload
+docker-compose up
+
+# Production build with data ingestion
+docker-compose -f docker-compose.yml -f docker-compose.build.yml up --build
+```
 
 ## Code Style Guidelines
 
@@ -129,6 +356,232 @@ src/
 - **Bundle**: Keep client bundles minimal
 - **Images**: Use Next.js Image component
 - **Database**: Use select/include to limit queries
+
+## Common Pitfalls
+
+### Docker & Environment Issues
+
+#### Stale Dependencies or Prisma Client
+**Problem**: Changes to package.json or schema.prisma not reflected in running container.
+
+**Solution**:
+```bash
+# Full rebuild with volume clearing
+docker-compose down -v
+docker-compose up --build
+
+# Alternative: entrypoint.sh auto-detects package-lock changes
+# Just restart if automated check fails
+docker-compose restart
+```
+
+#### Database Connection Exhaustion
+**Problem**: Multiple Prisma Client instances created during Next.js hot-reloading.
+
+**Solution**: Always use the singleton pattern from [src/lib/prisma.ts](src/lib/prisma.ts)
+```typescript
+// ✅ CORRECT
+import { prisma } from '@/lib/prisma';
+
+// ❌ WRONG - Creates new instance
+import { PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+```
+
+**Warning**: NEVER import Prisma in Client Components - it will fail.
+
+#### Migration Failures
+**Problem**: Migrations fail during Docker startup.
+
+**Solution**:
+```bash
+# Generate Prisma client first
+npm run db:generate
+
+# Then run migrations
+npm run db:migrate
+
+# Or in Docker:
+docker-compose exec app npm run db:generate
+docker-compose exec app npm run db:migrate
+```
+
+### Data Ingestion Challenges
+
+#### Time Investment
+- **`ingest:test`** (2 agencies): ~2-3 minutes
+- **`ingest:all`** (30+ agencies): **30-60 minutes**
+- XML parsing is CPU-intensive
+- Always start with `ingest:test` for development
+
+#### Common Failure Points
+
+1. **eCFR API Rate Limits**:
+   - **Problem**: 429 (Too Many Requests) errors
+   - **Solution**: Script includes retry logic with exponential backoff
+   - **Manual Fix**: Wait 5-10 minutes before retrying
+
+2. **XML Structure Variations**:
+   - **Problem**: Some CFR titles have non-standard XML
+   - **Solution**: Fallback regex parser exists in [src/scripts/ingest.ts](src/scripts/ingest.ts)
+   - **Impact**: Some sections may have incomplete data
+
+3. **Memory Issues**:
+   - **Problem**: Large titles (40+ CFR, 50+ CFR) can exhaust memory
+   - **Solution**: Process in batches, increase Docker memory limit
+   - **Workaround**: Ingest specific agencies individually
+
+#### Database State Issues
+**Problem**: Partial ingestion leaves database in inconsistent state.
+
+**Solution**:
+```bash
+# Reset database completely
+docker-compose down -v
+docker-compose up -d postgres
+npm run db:migrate
+npm run ingest:test
+```
+
+### Performance Considerations
+
+#### Complexity Score Calculation
+**Problem**: Calculating complexity for large agencies (1000+ sections) causes timeouts.
+
+**Solution**: Implemented in [src/app/api/analysis/complexity_score/agency/[agencyId]/route.ts](src/app/api/analysis/complexity_score/agency/[agencyId]/route.ts):
+- Random sampling (50 sections) for large datasets
+- In-memory cache with 10-minute TTL
+- Fallback to simplified calculation if timeout occurs
+
+#### Database Query Performance
+**Problem**: Slow queries when filtering across multiple relations.
+
+**Anti-Pattern**:
+```typescript
+// ❌ BAD: N+1 query problem
+for (const agency of agencies) {
+  const titles = await prisma.title.findMany({ where: { agencyId: agency.id } });
+  for (const title of titles) {
+    const versions = await prisma.version.findMany({ where: { titleId: title.id } });
+  }
+}
+```
+
+**Best Practice**:
+```typescript
+// ✅ GOOD: Single query with includes
+const agencies = await prisma.agency.findMany({
+  include: { 
+    titles: {
+      include: { versions: true }
+    }
+  }
+});
+```
+
+#### Aggregation Queries
+**Best Practice**: Use Prisma's aggregate functions:
+```typescript
+// ✅ Efficient word count aggregation
+const result = await prisma.section.aggregate({
+  where: { version: { title: { agencyId } } },
+  _sum: { wordCount: true }
+});
+```
+
+### Testing Issues
+
+#### Docker Dependency
+**Problem**: Tests fail with "Connection refused" or "Server not available".
+
+**Cause**: Tests require Docker containers running.
+
+**Solution**:
+```bash
+# Ensure containers are running
+docker-compose up -d
+
+# OR run dev server locally
+npm run dev
+
+# Then run tests
+npm test
+```
+
+#### Empty Database
+**Problem**: Tests expect data but database is empty.
+
+**Solution**: Run data ingestion before testing:
+```bash
+npm run ingest:test  # Quick 2-agency ingestion
+npm test            # Then run tests
+```
+
+#### Port Conflicts
+**Problem**: Tests fail due to port already in use.
+
+**Solution**:
+```bash
+# Check what's using the ports
+lsof -i :3000  # Next.js
+lsof -i :5432  # PostgreSQL
+
+# Kill processes or change ports in docker-compose.yml
+```
+
+### TypeScript Issues
+
+#### Prisma Type Mismatches
+**Problem**: TypeScript errors when using Prisma generated types.
+
+**Solution**:
+```bash
+# Regenerate Prisma client after schema changes
+npm run db:generate
+
+# Restart TypeScript server in VS Code
+# Command Palette: "TypeScript: Restart TS Server"
+```
+
+#### Path Alias Resolution
+**Problem**: Import errors with `@/*` paths.
+
+**Solution**: Ensure [tsconfig.json](tsconfig.json) has:
+```json
+{
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  }
+}
+```
+
+### Client/Server Component Confusion
+
+#### Prisma in Client Components
+**Problem**: Error "PrismaClient is only available on server side".
+
+**Solution**: Move Prisma queries to:
+- Server Components (page.tsx, layout.tsx)
+- Server Actions (separate files with 'use server')
+- API Routes (/app/api/**/route.ts)
+
+#### Browser APIs in Server Components
+**Problem**: Error "window is not defined" or "localStorage is not defined".
+
+**Solution**: Use these APIs only in Client Components:
+```typescript
+'use client';
+import { useEffect, useState } from 'react';
+
+export default function ClientComponent() {
+  useEffect(() => {
+    // Safe to use window, localStorage, etc.
+    const stored = window.localStorage.getItem('key');
+  }, []);
+}
+```
 
 ## Key Best Practices
 
