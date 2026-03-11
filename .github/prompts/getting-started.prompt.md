@@ -1,5 +1,5 @@
 ---
-mode: agent
+agent: agent
 ---
 
 # Federal Deregulation Analysis Tool - First Time Setup
