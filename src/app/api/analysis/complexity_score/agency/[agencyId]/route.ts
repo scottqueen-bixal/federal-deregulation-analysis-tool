@@ -14,6 +14,7 @@ interface ComplexityScoreResponse {
   hierarchy_depth: number;
   cross_references: number;
   average_section_length?: number;
+  avg_section_length?: number;
   technical_terms: number;
   calculation_details: {
     total_sections: number;
@@ -33,6 +34,47 @@ interface ComplexityScoreResponse {
 const cache = new Map<string, CacheEntry>();
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
 
+type SectionWhereClause = {
+  version: {
+    title: {
+      agencyId: number;
+    };
+  };
+};
+
+function parseAgencyId(value: string): number {
+  return Number.parseInt(value, 10);
+}
+
+function buildSectionWhere(agencyId: number): SectionWhereClause {
+  return {
+    version: {
+      title: {
+        agencyId
+      }
+    }
+  };
+}
+
+function toNumber(value: number | null | undefined): number {
+  return value ?? 0;
+}
+
+interface PrecomputedAggregateSums {
+  _sum?: {
+    crossReferenceCount?: number | null;
+    technicalTermCount?: number | null;
+  };
+}
+
+function getPrecomputedSums(result: unknown): { crossReferences: number; technicalTerms: number } {
+  const typedResult = result as PrecomputedAggregateSums;
+  return {
+    crossReferences: toNumber(typedResult._sum?.crossReferenceCount),
+    technicalTerms: toNumber(typedResult._sum?.technicalTermCount)
+  };
+}
+
 function getCached(key: string): ComplexityScoreResponse | null {
   const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) {
@@ -51,6 +93,8 @@ export async function GET(
   context: { params: Promise<{ agencyId: string }> }
 ) {
   const { agencyId } = await context.params;
+  const agencyIdInt = parseAgencyId(agencyId);
+  const sectionWhere = buildSectionWhere(agencyIdInt);
 
   // Check cache first
   const cacheKey = `complexity_score_${agencyId}`;
@@ -69,20 +113,14 @@ export async function GET(
 
     // First get the count to determine sample strategy
     const sectionCount = await prisma.section.count({
-      where: {
-        version: {
-          title: {
-            agencyId: parseInt(agencyId)
-          }
-        }
-      }
+      where: sectionWhere
     });
 
     console.log(`[Complexity Score] Found ${sectionCount} sections total`);
 
     if (sectionCount === 0) {
       const result: ComplexityScoreResponse = {
-        agencyId: parseInt(agencyId),
+        agencyId: agencyIdInt,
         complexity_score: 0,
         relative_complexity_score: 0,
         hierarchy_depth: 3,
@@ -100,77 +138,29 @@ export async function GET(
       return NextResponse.json(result);
     }
 
-    // Get sample with random offset for better representation
-    const sampleSize = Math.min(sectionCount, 50); // Reduced sample size
-    const randomSkip = sectionCount > sampleSize ? Math.floor(Math.random() * (sectionCount - sampleSize)) : 0;
-
-    const sampleSections = await prisma.section.findMany({
-      where: {
-        version: {
-          title: {
-            agencyId: parseInt(agencyId)
-          }
-        }
-      },
-      select: {
-        textContent: true,
-        wordCount: true
-      },
-      take: sampleSize,
-      skip: randomSkip
-    });
-
-    console.log(`[Complexity Score] Analyzing ${sampleSections.length} sample sections`);
+    const aggregateSums = await prisma.section.aggregate({
+      where: sectionWhere,
+      _sum: {
+        crossReferenceCount: true,
+        technicalTermCount: true
+      }
+    } as never);
 
     // Use a fixed hierarchy depth to avoid expensive calculations
     const hierarchyDepth = 3; // Reasonable default for regulatory documents
     console.log(`[Complexity Score] Using fixed hierarchy depth: ${hierarchyDepth}`);
 
-    // Optimized text analysis with pre-compiled regex patterns
-    console.log(`[Complexity Score] Analyzing text patterns in sample`);
-
-    // Pre-compile regex patterns for better performance
-    const cfrPattern = /(\d+\s*CFR\s*\d+\.\d+|§\s*\d+\.\d+)/gi;
-    const technicalPattern = /\b(shall|must|required|prohibited|compliance|pursuant|thereunder|thereof|hereby|wherein)\b/gi;
-
-    let crossReferencesInSample = 0;
-    let technicalTermsInSample = 0;
-
-    // Process all sections in a single pass without batching
-    sampleSections.forEach(section => {
-      const content = section.textContent || '';
-
-      // Reset regex lastIndex to ensure fresh matching
-      cfrPattern.lastIndex = 0;
-      technicalPattern.lastIndex = 0;
-
-      // Count CFR references
-      const cfrMatches = content.match(cfrPattern) || [];
-      crossReferencesInSample += cfrMatches.length;
-
-      // Count technical terms
-      const technicalMatches = content.match(technicalPattern) || [];
-      technicalTermsInSample += technicalMatches.length;
-    });
-
-    // Scale up estimates based on sample vs total with improved estimation
-    const scaleFactor = sectionCount / sampleSections.length;
-    const crossReferences = Math.round(crossReferencesInSample * scaleFactor);
-    const technicalTerms = Math.round(technicalTermsInSample * scaleFactor);
+    const { crossReferences, technicalTerms } = getPrecomputedSums(aggregateSums);
 
     console.log(`[Complexity Score] Cross-references estimated: ${crossReferences}`);
     console.log(`[Complexity Score] Technical terms estimated: ${technicalTerms}`);
 
     // Compute average words per section deterministically using stored word counts
     const avgResult = await prisma.section.aggregate({
-      where: {
-        version: {
-          title: { agencyId: parseInt(agencyId) }
-        }
-      },
+      where: sectionWhere,
       _avg: { wordCount: true }
     });
-    const avgWordsPerSection = Math.round(avgResult._avg.wordCount || 0);
+    const avgWordsPerSection = Math.round(toNumber(avgResult._avg.wordCount));
     console.log(`[Complexity Score] Average words per section: ${avgWordsPerSection}`);
 
     // Weight for average section length (tunable)
@@ -212,7 +202,7 @@ export async function GET(
     console.log(`[Complexity Score] Total time: ${Date.now() - startTime}ms`);
 
     const result: ComplexityScoreResponse = {
-      agencyId: parseInt(agencyId),
+      agencyId: agencyIdInt,
       complexity_score: complexityScore,
       relative_complexity_score: relativeScore,
       hierarchy_depth: hierarchyDepth,
