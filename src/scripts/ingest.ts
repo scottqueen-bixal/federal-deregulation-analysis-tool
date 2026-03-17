@@ -234,6 +234,32 @@ function calculateChecksum(text: string): string {
   return crypto.createHash('md5').update(text).digest('hex');
 }
 
+function calculateCrossReferenceCount(text: string): number {
+  const cfrPattern = /(\d+\s*CFR\s*\d+\.\d+|§\s*\d+\.\d+)/gi;
+  return (text.match(cfrPattern) || []).length;
+}
+
+function calculateTechnicalTermCount(text: string): number {
+  const technicalPattern = /\b(shall|must|required|prohibited|compliance|pursuant|thereunder|thereof|hereby|wherein)\b/gi;
+  return (text.match(technicalPattern) || []).length;
+}
+
+interface PrecomputedSectionMetrics {
+  wordCount: number;
+  checksum: string;
+  crossReferenceCount: number;
+  technicalTermCount: number;
+}
+
+function calculatePrecomputedSectionMetrics(text: string): PrecomputedSectionMetrics {
+  return {
+    wordCount: calculateWordCount(text),
+    checksum: calculateChecksum(text),
+    crossReferenceCount: calculateCrossReferenceCount(text),
+    technicalTermCount: calculateTechnicalTermCount(text)
+  };
+}
+
 async function ingestData(maxAgencies?: number) {
   console.log('Fetching agencies...');
 
@@ -696,8 +722,12 @@ async function ingestData(maxAgencies?: number) {
         // Create sections for each agency's version
         for (const section of sections) {
           const text = section.text || '';
-          const wordCount = calculateWordCount(text);
-          const checksum = calculateChecksum(text);
+          const {
+            wordCount,
+            checksum,
+            crossReferenceCount,
+            technicalTermCount
+          } = calculatePrecomputedSectionMetrics(text);
 
           await prisma.section.upsert({
             where: {
@@ -710,6 +740,8 @@ async function ingestData(maxAgencies?: number) {
               label: section.label,
               textContent: text,
               wordCount,
+              crossReferenceCount,
+              technicalTermCount,
               checksum,
             },
             create: {
@@ -718,6 +750,8 @@ async function ingestData(maxAgencies?: number) {
               label: section.label,
               textContent: text,
               wordCount,
+              crossReferenceCount,
+              technicalTermCount,
               checksum,
             },
           });
