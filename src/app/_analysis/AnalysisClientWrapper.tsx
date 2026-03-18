@@ -210,6 +210,53 @@ interface AnalysisClientWrapperProps {
   initialAgencies: Agency[];
 }
 
+type RawWeights = {
+  volume: number;
+  crossReference: number;
+  technical: number;
+  avgSectionLength: number;
+};
+
+function toFiniteNumber(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function getLoadingPayload(endpoint: string, isLoading: boolean): Partial<LoadingState> | null {
+  if (endpoint === 'word_count') return { wordCount: isLoading };
+  if (endpoint === 'checksum') return { checksum: isLoading };
+  if (endpoint === 'complexity_score') return { complexityScore: isLoading };
+  return null;
+}
+
+function buildProportionalWeights(rawWeights: RawWeights): Omit<AnalysisData, 'metrics'> {
+  const weightSum = rawWeights.volume + rawWeights.crossReference + rawWeights.technical + rawWeights.avgSectionLength;
+  if (weightSum <= 0) {
+    return {
+      volumeWeight: 0,
+      crossReferenceWeight: 0,
+      technicalWeight: 0,
+      avgSectionLengthWeight: 0
+    };
+  }
+
+  return {
+    volumeWeight: +(rawWeights.volume / weightSum * 100),
+    crossReferenceWeight: +(rawWeights.crossReference / weightSum * 100),
+    technicalWeight: +(rawWeights.technical / weightSum * 100),
+    avgSectionLengthWeight: +(rawWeights.avgSectionLength / weightSum * 100)
+  };
+}
+
+function buildMaxNormalizedWeights(rawWeights: RawWeights, maxWeights: RawWeights): Omit<AnalysisData, 'metrics'> {
+  return {
+    volumeWeight: maxWeights.volume > 0 ? +(rawWeights.volume / maxWeights.volume * 100) : 0,
+    crossReferenceWeight: maxWeights.crossReference > 0 ? +(rawWeights.crossReference / maxWeights.crossReference * 100) : 0,
+    technicalWeight: maxWeights.technical > 0 ? +(rawWeights.technical / maxWeights.technical * 100) : 0,
+    avgSectionLengthWeight: maxWeights.avgSectionLength > 0 ? +(rawWeights.avgSectionLength / maxWeights.avgSectionLength * 100) : 0
+  };
+}
+
 export default function AnalysisClientWrapper({
   initialAgencies
 }: AnalysisClientWrapperProps) {
@@ -226,8 +273,6 @@ export default function AnalysisClientWrapper({
     loading,
     includeSubAgencies
   } = state;
-
-  console.log('Component render - current loading state:', loading);
 
   console.log('Component render - current loading state:', loading);
 
@@ -306,9 +351,10 @@ export default function AnalysisClientWrapper({
 
     // Set loading state based on endpoint (unless skipLoadingState is true)
     if (!skipLoadingState) {
-      if (endpoint === 'word_count') dispatch({ type: 'SET_LOADING', payload: { wordCount: true } });
-      else if (endpoint === 'checksum') dispatch({ type: 'SET_LOADING', payload: { checksum: true } });
-      else if (endpoint === 'complexity_score') dispatch({ type: 'SET_LOADING', payload: { complexityScore: true } });
+      const loadingPayload = getLoadingPayload(endpoint, true);
+      if (loadingPayload) {
+        dispatch({ type: 'SET_LOADING', payload: loadingPayload });
+      }
     }
 
     try {
@@ -321,58 +367,31 @@ export default function AnalysisClientWrapper({
         data.complexityScore = Math.round(data.complexity_score);
         data.relativeComplexityScore = Math.min(Math.round(data.relative_complexity_score || 0), 100);
         // Map raw weights from API
-        const rawVolume = data.calculation_details?.volume_weight || 0;
-        const rawCross = data.calculation_details?.cross_reference_weight || 0;
-        const rawTech = data.calculation_details?.technical_weight || 0;
-        const rawAvg = data.calculation_details?.avg_section_length_weight || 0;
+        const rawWeights: RawWeights = {
+          volume: toFiniteNumber(data.calculation_details?.volume_weight),
+          crossReference: toFiniteNumber(data.calculation_details?.cross_reference_weight),
+          technical: toFiniteNumber(data.calculation_details?.technical_weight),
+          avgSectionLength: toFiniteNumber(data.calculation_details?.avg_section_length_weight)
+        };
 
         // Normalize each metric against global maxima so axes are comparable
         try {
           const maxRes = await fetch('/api/analysis/complexity_score/max-cached?bustCache=' + Date.now());
           if (maxRes.ok) {
               const maxData = await maxRes.json();
-              // Parse numeric maxima safely
-              let maxVol = Number(maxData?.max_volume_weight ?? 0);
-              let maxCross = Number(maxData?.max_cross_reference_weight ?? 0);
-              let maxTech = Number(maxData?.max_technical_weight ?? 0);
-              let maxAvg = Number(maxData?.max_avg_section_length_weight ?? 0);
-              if (Number.isNaN(maxVol)) maxVol = 0;
-              if (Number.isNaN(maxCross)) maxCross = 0;
-              if (Number.isNaN(maxTech)) maxTech = 0;
-              if (Number.isNaN(maxAvg)) maxAvg = 0;
-
-              data.volumeWeight = maxVol > 0 ? +(rawVolume / maxVol * 100) : 0;
-              data.crossReferenceWeight = maxCross > 0 ? +(rawCross / maxCross * 100) : 0;
-              data.technicalWeight = maxTech > 0 ? +(rawTech / maxTech * 100) : 0;
-              data.avgSectionLengthWeight = maxAvg > 0 ? +(rawAvg / maxAvg * 100) : 0;
+              const maxWeights: RawWeights = {
+                volume: toFiniteNumber(maxData?.max_volume_weight),
+                crossReference: toFiniteNumber(maxData?.max_cross_reference_weight),
+                technical: toFiniteNumber(maxData?.max_technical_weight),
+                avgSectionLength: toFiniteNumber(maxData?.max_avg_section_length_weight)
+              };
+              Object.assign(data, buildMaxNormalizedWeights(rawWeights, maxWeights));
           } else {
             // Fallback to proportional normalization if max endpoint fails
-            const weightSum = rawVolume + rawCross + rawTech + rawAvg;
-            if (weightSum > 0) {
-              data.volumeWeight = +(rawVolume / weightSum * 100);
-              data.crossReferenceWeight = +(rawCross / weightSum * 100);
-              data.technicalWeight = +(rawTech / weightSum * 100);
-              data.avgSectionLengthWeight = +(rawAvg / weightSum * 100);
-            } else {
-              data.volumeWeight = 0;
-              data.crossReferenceWeight = 0;
-              data.technicalWeight = 0;
-              data.avgSectionLengthWeight = 0;
-            }
+            Object.assign(data, buildProportionalWeights(rawWeights));
           }
-        } catch (e) {
-          const weightSum = rawVolume + rawCross + rawTech + rawAvg;
-          if (weightSum > 0) {
-            data.volumeWeight = +(rawVolume / weightSum * 100);
-            data.crossReferenceWeight = +(rawCross / weightSum * 100);
-            data.technicalWeight = +(rawTech / weightSum * 100);
-            data.avgSectionLengthWeight = +(rawAvg / weightSum * 100);
-          } else {
-            data.volumeWeight = 0;
-            data.crossReferenceWeight = 0;
-            data.technicalWeight = 0;
-            data.avgSectionLengthWeight = 0;
-          }
+        } catch {
+          Object.assign(data, buildProportionalWeights(rawWeights));
         }
 
         // Ensure metrics structure exists for individual agencies
@@ -391,14 +410,15 @@ export default function AnalysisClientWrapper({
 
       dispatch({ type: 'SET_ANALYSIS_DATA', payload: data });
       return data as ApiAnalysisResult;
-    } catch (error) {
-      console.error('Error fetching analysis:', error);
+    } catch {
+      console.error('Error fetching analysis');
       return null;
     } finally {
       // Clear loading state
-      if (endpoint === 'word_count') dispatch({ type: 'SET_LOADING', payload: { wordCount: false } });
-      else if (endpoint === 'checksum') dispatch({ type: 'SET_LOADING', payload: { checksum: false } });
-      else if (endpoint === 'complexity_score') dispatch({ type: 'SET_LOADING', payload: { complexityScore: false } });
+      const loadingPayload = getLoadingPayload(endpoint, false);
+      if (loadingPayload) {
+        dispatch({ type: 'SET_LOADING', payload: loadingPayload });
+      }
     }
   }, [selectedAgency, analysisData.wordCount]);
 
@@ -410,8 +430,8 @@ export default function AnalysisClientWrapper({
       const response = await fetch(`/api/analysis/cross-cutting/agency/${agencyId}`);
       const data = await response.json();
       dispatch({ type: 'SET_CROSS_CUTTING_DATA', payload: data });
-    } catch (error) {
-      console.error('Error fetching cross-cutting data:', error);
+    } catch {
+      console.error('Error fetching cross-cutting data');
     } finally {
       dispatch({ type: 'SET_LOADING', payload: { crossCutting: false } });
     }
@@ -419,217 +439,73 @@ export default function AnalysisClientWrapper({
 
   // Function to fetch aggregated data for parent and all children
   const fetchAggregatedAnalysis = useCallback(async (endpoint: string, parentAgencyId: number, existingWordCount?: number, skipLoadingState = false) => {
-    // Get child IDs directly from agencies data instead of using state
-    const selectedAgencyData = agencies.find(agency => agency.id === parentAgencyId);
-    const childIds = selectedAgencyData?.children?.map(child => child.id) || [];
-    const allAgencyIds = [parentAgencyId, ...childIds];
-
     // Set loading state based on endpoint (unless skipLoadingState is true)
     if (!skipLoadingState) {
-      if (endpoint === 'word_count') dispatch({ type: "SET_LOADING", payload: { wordCount: true } });
-      else if (endpoint === 'checksum') dispatch({ type: "SET_LOADING", payload: { checksum: true } });
-      else if (endpoint === 'complexity_score') dispatch({ type: "SET_LOADING", payload: { complexityScore: true } });
+      const loadingPayload = getLoadingPayload(endpoint, true);
+      if (loadingPayload) {
+        dispatch({ type: 'SET_LOADING', payload: loadingPayload });
+      }
     }
 
     try {
-      // Fetch data for all agencies (parent + children) with rate limiting
-      const BATCH_SIZE = 5; // Process in smaller batches
-      const results: (ApiAnalysisResult | null)[] = [];
-
-      for (let i = 0; i < allAgencyIds.length; i += BATCH_SIZE) {
-        const batch = allAgencyIds.slice(i, i + BATCH_SIZE);
-
-        const batchPromises = batch.map(async (agencyId) => {
-          const url = `/api/analysis/${endpoint}/agency/${agencyId}`;
-          try {
-            const res = await fetch(url);
-            if (!res.ok) {
-              console.error(`Failed to fetch ${endpoint} for agency ${agencyId}:`, res.status, res.statusText);
-              return null;
-            }
-            const data: ApiAnalysisResult = await res.json();
-            return data;
-          } catch (error) {
-            console.error(`[${endpoint}] Error fetching agency ${agencyId}:`, error);
-            return null;
-          }
-        });
-
-        const batchResults = await Promise.all(batchPromises);
-        results.push(...batchResults);
-
-        // Small delay between batches to avoid overwhelming the server
-        if (i + BATCH_SIZE < allAgencyIds.length) {
-          await new Promise(resolve => setTimeout(resolve, 100));
-        }
+      const composedResponse = await fetch(`/api/analysis/composed/agency/${parentAgencyId}`);
+      if (!composedResponse.ok) {
+        throw new Error(`Composed analysis fetch failed with status ${composedResponse.status}`);
       }
-      const validResults = results.filter((result): result is ApiAnalysisResult => result !== null);
 
-      // Aggregate the results based on endpoint type
-      let aggregatedResult: Record<string, unknown> = {};
+      const composedData = await composedResponse.json();
 
       if (endpoint === 'word_count') {
-        const totalWordCount = validResults.reduce((sum, result) => sum + (result.wordCount || 0), 0);
-        const totalSections = validResults.reduce((sum, result) =>
-          sum + (result.calculation_details?.total_sections || 0), 0);
-
-        aggregatedResult = {
-          wordCount: totalWordCount,
-          metrics: {
-            totalSections: totalSections,
-            totalWords: totalWordCount,
-            avgWordsPerSection: Math.round(totalSections > 0 && totalWordCount > 0 ?
-              totalWordCount / totalSections : 0)
+        dispatch({
+          type: "SET_AGGREGATED_DATA",
+          payload: {
+            wordCount: composedData.wordCount,
+            metrics: composedData.metrics
           }
-        };
-        dispatch({ type: "SET_AGGREGATED_DATA", payload: aggregatedResult });
-        return totalWordCount; // Return word count for use in complexity calculation
-      } else if (endpoint === 'complexity_score') {
-        // Instead of averaging, aggregate complexity properly
-        const validScores = validResults.filter(result => result.complexity_score !== undefined);
-
-        if (validScores.length > 0) {
-          // Method 1: Sum all complexity scores (additive complexity)
-          const totalComplexity = validScores.reduce((sum, result) => {
-            const score = Number(result.complexity_score) || 0;
-            return sum + score;
-          }, 0);
-
-          // Get total sections across all agencies for proper metrics
-          const totalSections = validScores.reduce((sum, result) =>
-            sum + (result.calculation_details?.total_sections || 0), 0);
-
-          // Use the passed word count or try to get from current state
-          const aggregatedWordCount = existingWordCount || aggregatedData.wordCount || 0;
-
-          // For relative score, calculate against the appropriate max
-          let relativeComplexity = 0;
-          try {
-            // Use max-aggregated endpoint for aggregated complexity comparison
-            const maxResponse = await fetch('/api/analysis/complexity_score/max-aggregated?bustCache=true');
-            if (maxResponse.ok) {
-              const maxData = await maxResponse.json();
-              const maxAggregatedScore = maxData.max_aggregated_complexity_score;
-              if (maxAggregatedScore > 0) {
-                relativeComplexity = Math.round((totalComplexity / maxAggregatedScore) * 100);
-                // Cap at 100 to prevent display issues
-                relativeComplexity = Math.min(relativeComplexity, 100);
-              }
-            }
-          } catch (error) {
-            console.warn('Could not fetch max aggregated score for relative calculation:', error);
-            // Fallback: use the highest relative score among constituent agencies, capped at 100
-            relativeComplexity = Math.min(Math.max(...validScores.map(result => result.relative_complexity_score || 0)), 100);
-          }
-
-          aggregatedResult = {
-            complexityScore: Math.round(totalComplexity),
-            relativeComplexityScore: relativeComplexity,
-            volumeWeight: validScores.reduce((sum, result) =>
-              sum + (result.calculation_details?.volume_weight || 0), 0),
-            crossReferenceWeight: validScores.reduce((sum, result) =>
-              sum + (result.calculation_details?.cross_reference_weight || 0), 0),
-            technicalWeight: validScores.reduce((sum, result) =>
-              sum + (result.calculation_details?.technical_weight || 0), 0),
-            avgSectionLengthWeight: validScores.reduce((sum, result) =>
-              sum + (result.calculation_details?.avg_section_length_weight || 0), 0),
-            metrics: {
-              totalSections: totalSections,
-              totalWords: aggregatedWordCount, // Use actual aggregated word count
-              avgWordsPerSection: Math.round(totalSections > 0 && aggregatedWordCount > 0 ?
-                aggregatedWordCount / totalSections : 0),
-              hierarchyDepth: Math.max(...validScores.map(result => result.hierarchy_depth || 3))
-            }
-          };
-          // Normalize aggregated raw weights into percentages for display
-          // Normalize aggregated weights against aggregated maxima
-          try {
-            const maxAggRes = await fetch('/api/analysis/complexity_score/max-cached?bustCache=true');
-            const aggRawVolume = aggregatedResult.volumeWeight as number || 0;
-            const aggRawCross = aggregatedResult.crossReferenceWeight as number || 0;
-            const aggRawTech = aggregatedResult.technicalWeight as number || 0;
-            const aggRawAvg = aggregatedResult.avgSectionLengthWeight as number || 0;
-            const aggWeightSum = aggRawVolume + aggRawCross + aggRawTech + aggRawAvg;
-
-            if (maxAggRes.ok) {
-                const maxAggData = await maxAggRes.json();
-                // Parse maxima using the same keys as individual (max-cached) endpoint
-                let maxAggVol = Number(maxAggData?.max_volume_weight ?? 0);
-                let maxAggCross = Number(maxAggData?.max_cross_reference_weight ?? 0);
-                let maxAggTech = Number(maxAggData?.max_technical_weight ?? 0);
-                let maxAggAvg = Number(maxAggData?.max_avg_section_length_weight ?? 0);
-                if (Number.isNaN(maxAggVol)) maxAggVol = 0;
-                if (Number.isNaN(maxAggCross)) maxAggCross = 0;
-                if (Number.isNaN(maxAggTech)) maxAggTech = 0;
-                if (Number.isNaN(maxAggAvg)) maxAggAvg = 0;
-
-                // If maxima are present, normalize against them; otherwise fall back to proportional normalization
-                if (maxAggVol > 0 || maxAggCross > 0 || maxAggTech > 0 || maxAggAvg > 0) {
-                  aggregatedResult.volumeWeight = maxAggVol > 0 ? +(aggRawVolume / maxAggVol * 100) : 0;
-                  aggregatedResult.crossReferenceWeight = maxAggCross > 0 ? +(aggRawCross / maxAggCross * 100) : 0;
-                  aggregatedResult.technicalWeight = maxAggTech > 0 ? +(aggRawTech / maxAggTech * 100) : 0;
-                  aggregatedResult.avgSectionLengthWeight = maxAggAvg > 0 ? +(aggRawAvg / maxAggAvg * 100) : 0;
-                } else if (aggWeightSum > 0) {
-                  aggregatedResult.volumeWeight = +(aggRawVolume / aggWeightSum * 100);
-                  aggregatedResult.crossReferenceWeight = +(aggRawCross / aggWeightSum * 100);
-                  aggregatedResult.technicalWeight = +(aggRawTech / aggWeightSum * 100);
-                  aggregatedResult.avgSectionLengthWeight = +(aggRawAvg / aggWeightSum * 100);
-                } else {
-                  aggregatedResult.volumeWeight = 0;
-                  aggregatedResult.crossReferenceWeight = 0;
-                  aggregatedResult.technicalWeight = 0;
-                  aggregatedResult.avgSectionLengthWeight = 0;
-                }
-            } else {
-              // Max endpoint returned non-ok; fallback to proportional normalization when possible
-              if (aggWeightSum > 0) {
-                aggregatedResult.volumeWeight = +(aggRawVolume / aggWeightSum * 100);
-                aggregatedResult.crossReferenceWeight = +(aggRawCross / aggWeightSum * 100);
-                aggregatedResult.technicalWeight = +(aggRawTech / aggWeightSum * 100);
-                aggregatedResult.avgSectionLengthWeight = +(aggRawAvg / aggWeightSum * 100);
-              } else {
-                aggregatedResult.volumeWeight = 0;
-                aggregatedResult.crossReferenceWeight = 0;
-                aggregatedResult.technicalWeight = 0;
-                aggregatedResult.avgSectionLengthWeight = 0;
-              }
-            }
-          } catch (err) {
-            // Fallback: proportional normalization if possible
-            const aggRawVolume = aggregatedResult.volumeWeight as number || 0;
-            const aggRawCross = aggregatedResult.crossReferenceWeight as number || 0;
-            const aggRawTech = aggregatedResult.technicalWeight as number || 0;
-            const aggRawAvg = aggregatedResult.avgSectionLengthWeight as number || 0;
-            const aggWeightSum = aggRawVolume + aggRawCross + aggRawTech + aggRawAvg;
-            if (aggWeightSum > 0) {
-              aggregatedResult.volumeWeight = +(aggRawVolume / aggWeightSum * 100);
-              aggregatedResult.crossReferenceWeight = +(aggRawCross / aggWeightSum * 100);
-              aggregatedResult.technicalWeight = +(aggRawTech / aggWeightSum * 100);
-              aggregatedResult.avgSectionLengthWeight = +(aggRawAvg / aggWeightSum * 100);
-            } else {
-              aggregatedResult.volumeWeight = 0;
-              aggregatedResult.crossReferenceWeight = 0;
-              aggregatedResult.technicalWeight = 0;
-              aggregatedResult.avgSectionLengthWeight = 0;
-            }
-          }
-        }
-      } else if (endpoint === 'checksum') {
-        // For checksum, we can create a combined hash or just show the parent's checksum
-        const parentResult = validResults[0];
-        aggregatedResult = { checksum: parentResult.checksum };
+        });
+        return composedData.wordCount as number;
       }
 
-      dispatch({ type: "SET_AGGREGATED_DATA", payload: aggregatedResult });
-    } catch (error) {
-      console.error('Error fetching aggregated analysis:', error);
+      if (endpoint === 'checksum') {
+        dispatch({
+          type: "SET_AGGREGATED_DATA",
+          payload: {
+            checksum: composedData.checksum
+          }
+        });
+        return;
+      }
+
+      if (endpoint === 'complexity_score') {
+        const totalWords = existingWordCount || composedData.wordCount || aggregatedData.wordCount || 0;
+        dispatch({
+          type: "SET_AGGREGATED_DATA",
+          payload: {
+            complexityScore: composedData.complexityScore,
+            relativeComplexityScore: composedData.relativeComplexityScore,
+            volumeWeight: composedData.calculation_details?.volume_weight || 0,
+            crossReferenceWeight: composedData.calculation_details?.cross_reference_weight || 0,
+            technicalWeight: composedData.calculation_details?.technical_weight || 0,
+            avgSectionLengthWeight: composedData.calculation_details?.avg_section_length_weight || 0,
+            metrics: {
+              totalSections: composedData.metrics?.totalSections || 0,
+              totalWords,
+              avgWordsPerSection: composedData.metrics?.avgWordsPerSection || 0,
+              hierarchyDepth: composedData.metrics?.hierarchyDepth || 3
+            }
+          }
+        });
+      }
+    } catch {
+      console.error('Error fetching aggregated analysis');
     } finally {
       // Clear loading state
-      if (endpoint === 'word_count') dispatch({ type: "SET_LOADING", payload: { wordCount: false } });
-      else if (endpoint === 'checksum') dispatch({ type: "SET_LOADING", payload: { checksum: false } });
-      else if (endpoint === 'complexity_score') dispatch({ type: "SET_LOADING", payload: { complexityScore: false } });
+      const loadingPayload = getLoadingPayload(endpoint, false);
+      if (loadingPayload) {
+        dispatch({ type: 'SET_LOADING', payload: loadingPayload });
+      }
     }
-  }, [agencies, aggregatedData.wordCount]);
+  }, [aggregatedData.wordCount]);
 
   // Helper function to get the data to display (individual or aggregated)
   const getDisplayData = useCallback(() => {
@@ -799,8 +675,8 @@ export default function AnalysisClientWrapper({
 
           // Then fetch complexity last which will use the word count data
           await fetchAggregatedAnalysis('complexity_score', agencyId, wordCount, true);
-        } catch (error) {
-          console.error('Error in aggregated data fetch:', error);
+        } catch {
+          console.error('Error in aggregated data fetch');
         }
       } else {
         // For sub-agencies: set checkbox to unchecked and fetch individual data only
